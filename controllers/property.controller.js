@@ -63,7 +63,8 @@ exports.getFeaturedProperties = async (req, res, next) => {
     }
 
     
-    const data = await Property.find({ featured: true }).limit(3).lean();
+    let data = await Property.find({ featured: true }).limit(3).lean();
+    if (data.length === 0) data = await Property.find().limit(3).lean();
 
     await cacheSet(cacheKey, data, 300);
 
