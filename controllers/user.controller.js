@@ -33,7 +33,7 @@ exports.addFavourite = async (req, res, next) => {
       req.user._id,
       { $addToSet: { favourites: propertyId } }, 
       { new: true }
-    ).populate("favourites");        
+    ).populate("favourites").lean();        
 
     if (!user) {
       return res.status(404).json({ message: "User not found" });
@@ -64,7 +64,7 @@ exports.removeFavourite = async (req, res, next) => {
       req.user._id,
       { $pull: { favourites: propertyId } }, 
       { new: true }
-    ).populate("favourites");
+    ).populate("favourites").lean();
 
     if (!user) {
       return res.status(404).json({ message: "User not found" });

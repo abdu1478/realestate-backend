@@ -5,7 +5,7 @@ const compression  = require("compression");
 const rateLimit    = require("express-rate-limit");
 const cookieParser = require("cookie-parser");
 const helmet       = require("helmet");
-const connectDB    = require("./config/db");
+const { connectDB, isConnected } = require("./config/db");
 const dotenv       = require("dotenv");
 
 dotenv.config({ path: ".env" });
@@ -99,6 +99,11 @@ app.use((req, res, next) => {
   next();
 });
 
+// Health check: says whether the database is reachable
+app.get("/health", (req, res) => {
+  res.json({ status: "ok", database: isConnected() ? "connected" : "unreachable" });
+});
+
 // API Routes
 app.use("/api", require("./routes/auth.routes"));
 app.use("/api", require("./routes/user.routes"));
@@ -111,26 +116,27 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  const status  = err.status ?? err.statusCode ?? 500;
-  const message = status === 500 ? "Internal server error" : err.message;
+  let status = err.status ?? err.statusCode ?? 500;
 
   if (status === 500) {
     console.error(`[${new Date().toISOString()}] Unhandled error:`, err);
+    if (!isConnected()) status = 503;
   }
 
-  res.status(status).json({ error: message });
+  const message =
+    status === 503 ? "The database is unavailable. Please try again shortly."
+    : status === 500 ? "Internal server error"
+    : err.message;
+
+  res.status(status).json({ message, error: message });
 });
 
-const startServer = async () => {
-  try {
-    await connectDB();                          
-    app.listen(PORT, () => {
-      console.log(`Server running on http://localhost:${PORT}`);
-    });
-  } catch (error) {
-    console.error("Failed to start server:", error);
-    process.exit(1);
-  }
+// Listen first: the server stays up, and answers 503, while MongoDB is unreachable.
+const startServer = () => {
+  app.listen(PORT, () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+  connectDB();
 };
 
 // Start only when run directly, so tests can load the app without a database.
