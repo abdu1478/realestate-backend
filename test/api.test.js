@@ -99,3 +99,29 @@ test("the live site's origin is allowed by CORS", async () => {
   const res = await fetch(`${base}/api/nothing-here`, { headers: { origin } });
   assert.equal(res.headers.get("access-control-allow-origin"), origin);
 });
+
+test("with no database, the API answers 503 and the health check says why", async () => {
+  mock.method(console, "error", () => {});
+  const res = await fetch(`${base}/api/properties`);
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).message, /database is unavailable/i);
+
+  const health = await fetch(`${base}/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).database, "unreachable");
+});
+
+test("demo listings match the schema and use photos that exist", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { Agent } = require("../models/model");
+  const { agents, properties } = require("../scripts/seed");
+
+  for (const doc of properties) assert.ifError(new Property(doc).validateSync());
+  for (const doc of agents) assert.ifError(new Agent(doc).validateSync());
+
+  const urls = [...properties.flatMap((p) => p.images), ...agents.map((a) => a.image)];
+  for (const url of urls) {
+    assert.ok(fs.existsSync(path.join(__dirname, "../public", new URL(url).pathname)), url);
+  }
+});

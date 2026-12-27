@@ -4,7 +4,8 @@ const Schema = mongoose.Schema;
 
 // Property Schema
 const PropertySchema = new Schema({
-  image: { type: String, required: true },
+  images: { type: [String], default: [] },
+  featured: { type: Boolean, default: false },
   price: { type: String, required: true },
   location: { type: String, required: true },
   bedrooms: { type: Number, required: true },
@@ -13,6 +14,7 @@ const PropertySchema = new Schema({
   type: { type: String, required: true },
   yearBuilt: { type: Number, required: true },
   description: String,
+  interiorDescription: String,
   features: [String],
   address: String,
   category: { type: String, enum: ["Buy", "Rent"] },

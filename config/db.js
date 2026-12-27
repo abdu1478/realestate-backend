@@ -1,34 +1,35 @@
 const mongoose = require("mongoose");
+require("dotenv").config();
 
-const dotenv = require("dotenv");
-
-
-dotenv.config({ path: '.env' });
-
-const mongodbURI = process.env.MONGODB_URI
-// "mongodb://localhost:27017/realestate" 
-
-
-if (!mongodbURI) {
-  console.error("MONGODB_URI is not defined in environment variables.");
-  process.exit(1);
-}
+const RETRY_MS = 15_000;
 
 mongoose.set("strictQuery", true);
+// Without a connection, fail straight away instead of holding requests open.
+mongoose.set("bufferCommands", false);
 
+const isConnected = () => mongoose.connection.readyState === 1;
+
+// Keeps trying until MongoDB answers, so the API recovers on its own when a paused
+// cluster is resumed. After the first connection, the driver reconnects by itself.
 const connectDB = async () => {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) {
+    console.error("MONGODB_URI is not set, so no data can be served.");
+    return;
+  }
+
   try {
-    await mongoose.connect(mongodbURI, {
+    await mongoose.connect(uri, {
       maxPoolSize: 10,
-      socketTimeoutMS: 60000,
-      connectTimeoutMS: 60000,
-      serverSelectionTimeoutMS: 60000,
+      socketTimeoutMS: 60_000,
+      serverSelectionTimeoutMS: 10_000,
     });
     console.log("MongoDB connected");
   } catch (err) {
-    console.error("MongoDB connection error:", err);
-    process.exit(1);
+    console.error(`MongoDB connection failed, retrying in ${RETRY_MS / 1000}s:`, err.message);
+    await mongoose.disconnect().catch(() => {});
+    setTimeout(connectDB, RETRY_MS);
   }
 };
 
-module.exports = connectDB;
+module.exports = { connectDB, isConnected };
