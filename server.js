@@ -133,4 +133,7 @@ const startServer = async () => {
   }
 };
 
-startServer();
+// Start only when run directly, so tests can load the app without a database.
+if (require.main === module) startServer();
+
+module.exports = app;
