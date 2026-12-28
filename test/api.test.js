@@ -1,4 +1,4 @@
-// API tests. No MongoDB, Redis or Supabase needed: the cache and models are replaced.
+// API tests. No MongoDB or Supabase needed: the models are replaced.
 const { test, before, after, beforeEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 
@@ -6,17 +6,9 @@ process.env.SUPABASE_URL = "http://supabase.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
 process.env.MONGODB_URI = "mongodb://localhost:27017/test";
 
-// In-memory stand-in for Redis, put in place before the app loads the real client.
-const store = new Map();
-const cache = {
-  get: async (key) => store.get(key) ?? null,
-  set: async (key, value) => { store.set(key, value); },
-};
-const redisPath = require.resolve("../utils/redisClient");
-require.cache[redisPath] = { id: redisPath, filename: redisPath, loaded: true, exports: cache };
-
 const app = require("../server");
-const { Property } = require("../models/model");
+const { Property, UserMessage } = require("../models/model");
+const cache = require("../utils/cache");
 
 let server;
 let base;
@@ -27,13 +19,15 @@ before(async () => {
 });
 after(() => server.close());
 beforeEach(() => {
-  store.clear();
+  cache.clear();
   mock.restoreAll();
+  mock.timers.reset();
 });
 
-// A query like Mongoose's: find().skip().limit().lean()
+// A query like Mongoose's: find().sort().skip().limit().lean()
 function fakeQuery(result, calls = {}) {
   return {
+    sort() { return this; },
     skip(n) { calls.skip = n; return this; },
     limit(n) { calls.limit = n; return this; },
     lean: async () => result,
@@ -84,20 +78,58 @@ test("a repeated request is served from the cache", async () => {
   assert.equal(find.mock.callCount(), 1);
 });
 
-test("listings still load when the cache is down", async () => {
-  mock.method(cache, "get", async () => { throw new Error("cache down"); });
-  mock.method(cache, "set", async () => { throw new Error("cache down"); });
-  mock.method(Property, "find", () => fakeQuery([]));
-  mock.method(Property, "countDocuments", async () => 0);
+test("listings outlive the database once they have been read", async () => {
+  mock.method(console, "warn", () => {});
+  mock.method(Property, "countDocuments", async () => 1);
+  const find = mock.method(Property, "find", () => fakeQuery([{ location: "Bole" }]));
+  await fetch(`${base}/api/properties`);
 
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 5 * 60_000 });
+  find.mock.mockImplementation(() => { throw new Error("database down"); });
   const res = await fetch(`${base}/api/properties`);
   assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).data, [{ location: "Bole" }]);
+  assert.equal(find.mock.callCount(), 2);
+});
+
+test("a page size below one falls back to the default", async () => {
+  const calls = {};
+  mock.method(Property, "find", () => fakeQuery([], calls));
+  mock.method(Property, "countDocuments", async () => 0);
+  await fetch(`${base}/api/properties?limit=-5`);
+  assert.equal(calls.limit, 14);
+});
+
+const send = (body) =>
+  fetch(`${base}/api/contact`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const message = { fullName: "Sara", email: "sara@example.com", phone: "0911", message: "Is it still free?" };
+
+test("a message is stored, and the sender's IP address is not sent back", async () => {
+  const saved = [];
+  mock.method(UserMessage.prototype, "save", async function () { saved.push(this); });
+  const res = await send({ ...message, propertyId: "sample-1" });
+  assert.equal(res.status, 201);
+  assert.deepEqual(await res.json(), { success: true, message: "Message submitted successfully" });
+  assert.equal(saved.length, 1);
+  assert.ok(saved[0].ipAddress);
+  assert.equal(saved[0].propertyId, undefined);
+});
+
+test("an incomplete message is refused with a reason", async () => {
+  const save = mock.method(UserMessage.prototype, "save", async () => {});
+  const res = await send({ ...message, email: "sara" });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).message, /email address/);
+  assert.equal(save.mock.callCount(), 0);
 });
 
 test("the live site's origin is allowed by CORS", async () => {
   const origin = "https://nova-properties-rho.vercel.app";
   const res = await fetch(`${base}/api/nothing-here`, { headers: { origin } });
   assert.equal(res.headers.get("access-control-allow-origin"), origin);
+
+  const other = await fetch(`${base}/health`, { headers: { origin: "https://elsewhere.example" } });
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
 });
 
 test("with no database, the API answers 503 and the health check says why", async () => {

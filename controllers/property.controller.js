@@ -1,195 +1,57 @@
-const redis = require("../utils/redisClient");
-const { Property, Agent, Testimonial } = require("../models/model");
 const { isValidObjectId } = require("mongoose");
+const { Property, Agent, Testimonial } = require("../models/model");
+const { cached } = require("../utils/cache");
 
+const MAX_LIMIT = 50;
+// A fixed order, so a listing cannot appear on two pages or on none.
+const ORDER = { featured: -1, createdAt: -1, _id: -1 };
 
-async function cacheGet(key) {
-  try { return await redis.get(key); }
-  catch { return null; }
-}
+const send = (res, body) => res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=600").json(body);
 
-async function cacheSet(key, value, ttl = 300) {
-  try { await redis.set(key, JSON.stringify(value), "EX", ttl); }
-  catch {/* we will throw everthing */}
-}
+const toInt = (value, fallback) => {
+  const n = parseInt(value, 10);
+  return n > 0 ? n : fallback;
+};
 
-function parsePagination(query) {
-  const page  = Math.max(1, parseInt(query.page)  || 1);
+const getAllProperties = async (req, res) => {
+  const page = toInt(req.query.page, 1);
+  const limit = Math.min(MAX_LIMIT, toInt(req.query.limit, 14));
 
-  const limit = Math.min(50, parseInt(query.limit) || 14);
-  const skip  = (page - 1) * limit;
-  return { page, limit, skip };
-}
-
-
-exports.getAllProperties = async (req, res, next) => {
-  try {
-    const { page, limit, skip } = parsePagination(req.query);
-    const cacheKey = `properties:page=${page}&limit=${limit}`;
-
-    const cached = await cacheGet(cacheKey);
-    if (cached) {
-      return res
-        .set("Cache-Control", "public, max-age=300")
-        .json(JSON.parse(cached));
-    }
-
+  send(res, await cached(`properties:${page}:${limit}`, async () => {
     const [data, total] = await Promise.all([
-      Property.find().skip(skip).limit(limit).lean(),
+      Property.find().sort(ORDER).skip((page - 1) * limit).limit(limit).lean(),
       Property.countDocuments(),
     ]);
-
-    const payload = { data, total, page, limit };
-    await cacheSet(cacheKey, payload, 300);
-
-    return res
-      .set("Cache-Control", "public, max-age=300")
-      .json(payload);
-  } catch (error) {
-    next(error);
-  }
+    return { data, total, page, limit };
+  }));
 };
 
-
-exports.getFeaturedProperties = async (req, res, next) => {
-  try {
-    const cacheKey = "featuredProperties";
-
-    const cached = await cacheGet(cacheKey);
-    if (cached) {
-      return res
-        .set("Cache-Control", "public, max-age=300")
-        .json(JSON.parse(cached));
-    }
-
-    
-    let data = await Property.find({ featured: true }).limit(3).lean();
-    if (data.length === 0) data = await Property.find().limit(3).lean();
-
-    await cacheSet(cacheKey, data, 300);
-
-    return res
-      .set("Cache-Control", "public, max-age=300")
-      .json(data);
-  } catch (error) {
-    next(error);
-  }
+const getFeaturedProperties = async (req, res) => {
+  send(res, await cached("featured", () => Property.find().sort(ORDER).limit(3).lean()));
 };
 
+const getAgents = async (req, res) => {
+  send(res, await cached("agents", () => Agent.find().limit(MAX_LIMIT).lean()));
+};
 
-exports.getPropertyById = async (req, res, next) => {
+const getTestimonials = async (req, res) => {
+  send(res, await cached("testimonials", () => Testimonial.find().limit(3).lean()));
+};
+
+const getById = (Model, name) => async (req, res) => {
   const { id } = req.params;
+  if (!isValidObjectId(id)) return res.status(400).json({ message: `Invalid ${name} ID` });
 
-  if (!isValidObjectId(id)) {
-    return res.status(400).json({ error: "Invalid property ID" });
-  }
-
-  try {
-    const cacheKey = `property:${id}`;
-
-    const cached = await cacheGet(cacheKey);
-    if (cached) {
-      return res
-        .status(200)
-        .set("Cache-Control", "public, max-age=300")
-        .json(JSON.parse(cached));
-    }
-
-    const property = await Property.findById(id).lean();
-    if (!property) {
-      return res.status(404).json({ message: "Property not found" });
-    }
-
-    await cacheSet(cacheKey, property, 300);
-
-    return res
-      .status(200)
-      .set("Cache-Control", "public, max-age=300")
-      .json(property);
-  } catch (error) {
-    next(error);
-  }
+  const doc = await cached(`${name}:${id}`, () => Model.findById(id).lean());
+  if (!doc) return res.status(404).json({ message: `This ${name} does not exist` });
+  send(res, doc);
 };
 
-
-
-
-exports.getAgents = async (req, res, next) => {
-  try {
-    const cacheKey = "agentsList";
-
-    const cached = await cacheGet(cacheKey);
-    if (cached) {
-      return res
-        .set("Cache-Control", "public, max-age=300")
-        .json(JSON.parse(cached));
-    }
-
-    const data = await Agent.find().limit(5).lean();
-
-    await cacheSet(cacheKey, data, 300);
-
-    return res
-      .set("Cache-Control", "public, max-age=300")
-      .json(data);
-  } catch (error) {
-    next(error);
-  }
-};
-
-
-exports.getAgentById = async (req, res, next) => {
-  const { id } = req.params;
-
-  if (!isValidObjectId(id)) {
-    return res.status(400).json({ error: "Invalid agent ID" });
-  }
-
-  try {
-    const cacheKey = `agent:${id}`;
-
-    const cached = await cacheGet(cacheKey);
-    if (cached) {
-      return res
-        .set("Cache-Control", "public, max-age=300")
-        .json(JSON.parse(cached));
-    }
-
-    const agent = await Agent.findById(id).select("-__v").lean();
-    if (!agent) {
-      return res.status(404).json({ message: "Agent not found" });
-    }
-
-    await cacheSet(cacheKey, agent, 600);
-
-    return res
-      .set("Cache-Control", "public, max-age=300")
-      .json(agent);
-  } catch (error) {
-    next(error);
-  }
-};
-
-
-exports.getTestimonials = async (req, res, next) => {
-  try {
-    const cacheKey = "testimonialsList";
-
-    const cached = await cacheGet(cacheKey);
-    if (cached) {
-      return res
-        .set("Cache-Control", "public, max-age=300")
-        .json(JSON.parse(cached));
-    }
-
-    const data = await Testimonial.find().limit(3).lean();
-
-    await cacheSet(cacheKey, data, 300);
-
-    return res
-      .set("Cache-Control", "public, max-age=300")
-      .json(data);
-  } catch (error) {
-    next(error);
-  }
+module.exports = {
+  getAllProperties,
+  getFeaturedProperties,
+  getPropertyById: getById(Property, "property"),
+  getAgents,
+  getAgentById: getById(Agent, "agent"),
+  getTestimonials,
 };
