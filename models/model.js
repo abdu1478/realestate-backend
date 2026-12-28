@@ -1,5 +1,4 @@
 const mongoose = require("mongoose");
-const bcrypt = require("bcryptjs");
 const Schema = mongoose.Schema;
 
 // Property Schema
@@ -27,6 +26,9 @@ const PropertySchema = new Schema({
   propertyType: { type: String, required: true },
   createdAt: { type: Date, default: Date.now },
 });
+
+// The order listings are shown in
+PropertySchema.index({ featured: -1, createdAt: -1, _id: -1 });
 
 // Agent Schema
 const AgentSchema = new Schema({
@@ -66,11 +68,17 @@ const TestimonialSchema = new Schema({
 
 // User message Schema
 const UserMessageSchema = new Schema({
-  fullName: { type: String, required: true },
-  email: { type: String, required: true },
-  phone: { type: String, required: true },
-  message: { type: String, required: true },
-  subject: {type: String, required: true},
+  fullName: { type: String, trim: true, required: [true, "Please enter your name."], maxlength: [120, "That name is too long."] },
+  email: {
+    type: String,
+    trim: true,
+    required: [true, "Please enter your email address."],
+    maxlength: [254, "That email address is too long."],
+    match: [/^\S+@\S+\.\S+$/, "Please check the email address."],
+  },
+  phone: { type: String, trim: true, required: [true, "Please enter your phone number."], maxlength: [40, "That phone number is too long."] },
+  message: { type: String, trim: true, required: [true, "Please write a message."], maxlength: [5000, "That message is too long."] },
+  subject: { type: String, required: true, maxlength: [200, "That subject is too long."] },
   status: { type: String, default: "New" },
   sourcePage: {type: String, default: "Contact Us Page"},
   propertyId: { type: mongoose.Schema.Types.ObjectId, ref: "Property" }, 
@@ -79,18 +87,6 @@ const UserMessageSchema = new Schema({
   ipAddress: { type: String },
   userAgent: { type: String }
 });
-
-// User Schema Hooks and Methods
-UserSchema.pre("save", async function(next) {
-  if (!this.isModified("password")) return next();
-  const salt = await bcrypt.genSalt(10);
-  this.password = await bcrypt.hash(this.password, salt);
-  next();
-});
-
-UserSchema.methods.comparePassword = async function(candidatePassword) {
-  return bcrypt.compare(candidatePassword, this.password);
-};
 
 // Models
 const Property = mongoose.model("Property", PropertySchema);

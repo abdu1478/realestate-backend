@@ -3,7 +3,6 @@ const cors         = require("cors");
 const path         = require("path");
 const compression  = require("compression");
 const rateLimit    = require("express-rate-limit");
-const cookieParser = require("cookie-parser");
 const helmet       = require("helmet");
 const { connectDB, isConnected } = require("./config/db");
 const dotenv       = require("dotenv");
@@ -42,16 +41,14 @@ app.use(cors({
     if (allowedOrigins.includes(normalizeUrl(origin))) {
       return callback(null, true);
     }
-    console.warn("Blocked by CORS:", origin);
-    return callback(new Error("CORS policy does not allow this origin"));
+    // Without the CORS header the browser blocks the reply. That is not a server error.
+    return callback(null, false);
   },
   credentials: true,
   methods: "GET,HEAD,PUT,PATCH,POST,DELETE",
   allowedHeaders: ["Content-Type", "Authorization"],
 }));
 
-// cookie parsing 
-app.use(cookieParser());
 app.use(express.json({ limit: "10kb" })); 
 
 
@@ -63,20 +60,20 @@ const generalLimiter = rateLimit({
   max: 100,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Too many requests, please try again later." },
+  message: { message: "Too many requests, please try again later." },
 });
 
-// Tighter limit for auth routes 
-const authLimiter = rateLimit({
+// Tighter limit for the contact form
+const contactLimiter = rateLimit({
   windowMs: 15 * 60_000,  
   max: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Too many auth attempts, please try again later." },
+  message: { message: "Too many messages, please try again later." },
 });
 
 app.use("/api/", generalLimiter);
-app.use("/api/auth/", authLimiter);
+app.use("/api/contact", contactLimiter);
 
 // Static files 
 const staticOptions = {
@@ -105,7 +102,6 @@ app.get("/health", (req, res) => {
 });
 
 // API Routes
-app.use("/api", require("./routes/auth.routes"));
 app.use("/api", require("./routes/user.routes"));
 app.use("/api", require("./routes/property.routes"));
 app.use("/api", require("./routes/contact.routes"));
