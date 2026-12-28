@@ -9,6 +9,13 @@ mongoose.set("bufferCommands", false);
 
 const isConnected = () => mongoose.connection.readyState === 1;
 
+// Mongoose reports one general message for every cause. What each server answered tells
+// a paused cluster (no reply) from a blocked IP address (a TLS alert).
+const causesOf = (err) => {
+  const servers = [...(err.reason?.servers?.values() ?? [])].filter((s) => s.error);
+  return servers.map((s) => `${s.address}: ${s.error.cause?.code ?? s.error.name} ${s.error.message}`);
+};
+
 // Keeps trying until MongoDB answers, so the API recovers on its own when a paused
 // cluster is resumed. After the first connection, the driver reconnects by itself.
 const connectDB = async () => {
@@ -26,7 +33,7 @@ const connectDB = async () => {
     });
     console.log("MongoDB connected");
   } catch (err) {
-    console.error(`MongoDB connection failed, retrying in ${RETRY_MS / 1000}s:`, err.message);
+    console.error(`MongoDB connection failed, retrying in ${RETRY_MS / 1000}s:`, err.message, causesOf(err));
     await mongoose.disconnect().catch(() => {});
     setTimeout(connectDB, RETRY_MS);
   }

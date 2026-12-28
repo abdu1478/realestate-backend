@@ -31,7 +31,7 @@ exports.protect = async (req, res, next) => {
           name:       supabaseUser.user_metadata?.full_name ?? "",
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: "after" }
     );
 
     req.user         = mongoUser;  
